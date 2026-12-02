@@ -70,18 +70,47 @@ $("saveSettings").addEventListener("click",()=>{
 function loadSettings(){const s=settings();$("scriptUrl").value=s.url||"";$("userLabel").value=s.email||""}
 function validConfig(){const s=settings();if(!s.url||!s.email){setStatus("connectionStatus","Uzupełnij adres Apps Script i e-mail w Ustawieniach.",true);return null}return s}
 
+
 function jsonp(url){
   return new Promise((resolve,reject)=>{
-    const cb="fuelCb_"+Date.now()+"_"+Math.floor(Math.random()*10000);
-    const script=document.createElement("script");
-    const timer=setTimeout(()=>{cleanup();reject(new Error("Przekroczono czas oczekiwania na odpowiedź."))},20000);
-    function cleanup(){clearTimeout(timer);delete window[cb];script.remove()}
-    window[cb]=data=>{cleanup();resolve(data)};
-    script.onerror=()=>{cleanup();reject(new Error("Nie udało się połączyć. Sprawdź adres skryptu i uprawnienia Google."))};
-    script.src=url+(url.includes("?")?"&":"?")+"action=list&callback="+cb+"&v="+Date.now();
-    document.body.appendChild(script);
+    const cb = "fuelCb_" + Date.now() + "_" + Math.floor(Math.random()*10000);
+    const script = document.createElement("script");
+
+    const timer = setTimeout(()=>{
+      cleanup();
+      reject(new Error("Google nie odpowiedział w ciągu 20 sekund. Sprawdź logowanie i połączenie."));
+    },20000);
+
+    function cleanup(){
+      clearTimeout(timer);
+      delete window[cb];
+      script.remove();
+    }
+
+    window[cb] = data => {
+      cleanup();
+      resolve(data);
+    };
+
+    script.onerror = () => {
+      cleanup();
+      reject(new Error("Safari zablokowało pobranie odpowiedzi Google. Możliwy problem z przekierowaniem lub sesją Google."));
+    };
+
+    const separator = url.includes("?") ? "&" : "?";
+    const params = new URLSearchParams({
+      action: "list",
+      callback: cb,
+      v: Date.now().toString()
+    });
+
+    script.src = url + separator + params.toString();
+    script.async = true;
+
+    document.head.appendChild(script);
   });
 }
+
 async function loadRecords(){
   const s=validConfig();if(!s)return;
   setStatus("connectionStatus","Pobieram wpisy z Google Sheets…");
