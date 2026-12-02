@@ -158,7 +158,12 @@ $("receiptForm").addEventListener("submit",async e=>{
     const body=new URLSearchParams({action:"add",payload:JSON.stringify(record)});
     // Apps Script Web App does not reliably expose CORS response bodies to a static PWA.
     // Send a simple form request, then verify by reading the sheet again.
-    await fetch(s.url,{method:"POST",mode:"no-cors",body});
+    await fetch(s.url,{
+      method:"POST",
+      mode:"no-cors",
+      credentials:"include",
+      body:body
+    });
     setStatus("ocrStatus","Wysłano żądanie zapisu. Sprawdzam arkusz…");
     setTimeout(async()=>{await loadRecords();btn.disabled=false;btn.textContent="Zapisz w Google Sheets";},2500);
   }catch(err){setStatus("ocrStatus","Błąd wysyłania: "+err.message,true);btn.disabled=false;btn.textContent="Zapisz w Google Sheets"}
