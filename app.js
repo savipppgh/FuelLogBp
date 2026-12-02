@@ -93,8 +93,9 @@ function jsonp(url){
     };
 
     script.onerror = () => {
+      const failedUrl = script.src;
       cleanup();
-      reject(new Error("Safari zablokowało pobranie odpowiedzi Google. Możliwy problem z przekierowaniem lub sesją Google."));
+      reject(new Error("Błąd połączenia. Adres: " + failedUrl));
     };
 
     const separator = url.includes("?") ? "&" : "?";
