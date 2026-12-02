@@ -10,31 +10,137 @@ function money(v){return new Intl.NumberFormat("pl-PL",{style:"currency",currenc
 function today(){return new Date().toISOString().slice(0,10)}
 function normalizeText(t){return t.replace(/\u00a0/g," ").replace(/[ \t]+/g," ").replace(/\r/g,"\n")}
 
-function parseReceipt(text){
-  const t=normalizeText(text);
-  const lines=t.split("\n").map(x=>x.trim()).filter(Boolean);
-  const result={date:"",fuel:"",liters:"",pricePerLiter:"",totalAmount:"",odometer:"",station:"",otherItems:""};
-  const dateMatch=t.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})[.-](\d{1,2})[.-](20\d{2})\b/);
-  if(dateMatch){
-    if(dateMatch[1]) result.date=`${dateMatch[1]}-${String(dateMatch[2]).padStart(2,"0")}-${String(dateMatch[3]).padStart(2,"0")}`;
-    else result.date=`${dateMatch[6]}-${String(dateMatch[5]).padStart(2,"0")}-${String(dateMatch[4]).padStart(2,"0")}`;
+
+function parseReceipt(text) {
+  const t = normalizeText(text);
+  const lines = t.split("\n").map(x => x.trim()).filter(Boolean);
+
+  const result = {
+    date: "",
+    fuel: "",
+    liters: "",
+    pricePerLiter: "",
+    totalAmount: "",
+    odometer: "",
+    station: "",
+    otherItems: ""
+  };
+
+  // Pomocnicza konwersja liczb
+  const toNumber = value => {
+    if (!value) return "";
+    const n = Number(value.replace(",", "."));
+    return Number.isFinite(n) ? String(n) : "";
+  };
+
+  // 1. DATA — obsługa kilku formatów
+  const dateMatch = t.match(
+    /\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/
+  );
+
+  if (dateMatch) {
+    if (dateMatch[1]) {
+      result.date =
+        `${dateMatch[1]}-${String(dateMatch[2]).padStart(2, "0")}-${String(dateMatch[3]).padStart(2, "0")}`;
+    } else {
+      result.date =
+        `${dateMatch[6]}-${String(dateMatch[5]).padStart(2, "0")}-${String(dateMatch[4]).padStart(2, "0")}`;
+    }
   }
-  const fuelPatterns=[[/\bON\b|DIESEL|OLEJ NAP[ĘE]DOWY/i,"ON"],[/PB\s?95|BENZYNA 95|EURO.?95/i,"Pb95"],[/PB\s?98|BENZYNA 98/i,"Pb98"],[/LPG|AUTOGAZ|GAZ/i,"LPG"],[/ADBLUE/i,"AdBlue"]];
-  for(const [re,val] of fuelPatterns){if(re.test(t)){result.fuel=val;break}}
-  const litersMatch=t.match(/(\d{1,4}[,.]\d{1,3})\s*(?:L|LITR(?:ÓW|Y)?)(?![A-Z])/i);
-  if(litersMatch) result.liters=litersMatch[1].replace(",",".");
-  const priceMatch=t.match(/(?:CENA\s*(?:ZA)?\s*L(?:ITR)?|CENA\/L|PLN\/L)\s*[:=]?\s*(\d{1,2}[,.]\d{2,3})/i);
-  if(priceMatch) result.pricePerLiter=priceMatch[1].replace(",",".");
-  const totalPatterns=[/(?:SUMA|RAZEM|DO ZAPŁATY|ŁĄCZNIE|TOTAL)\s*[:=]?\s*(\d{1,4}[,.]\d{2})\s*(?:PLN|ZŁ)?/i,/(?:PLN|ZŁ)\s*(\d{1,4}[,.]\d{2})/i];
-  for(const re of totalPatterns){const m=t.match(re);if(m){result.totalAmount=m[1].replace(",",".");break}}
-  const odo=t.match(/(?:STAN LICZNIKA|PRZEBIEG|ODOMETER|KM)\s*[:#]?\s*(\d{4,7})/i);
-  if(odo) result.odometer=odo[1];
-  const station=lines.find(x=>/\b(ORLEN|SHELL|BP|MOYA|CIRCLE K|LOTOS|AVIA|AMIC)\b/i.test(x));
-  if(station) result.station=station.slice(0,100);
-  const productLines=lines.filter(x=>/(?:\d+[,.]\d{2}\s*(?:PLN|ZŁ)|\d+[,.]\d{2}\s*$)/i.test(x) && !/(SUMA|RAZEM|DO ZAPŁATY|CENA ZA|LITR)/i.test(x));
-  result.otherItems=productLines.slice(0,8).join("\n");
+
+  // 2. WIERSZ PALIWA — rozpoznawanie według układu kolumn
+  const fuelLine = lines.find(line =>
+    /BENZ\s?95|PB\s?95|BENZYNA\s?95|EURO.?95|BENZ\s?98|PB\s?98|DIESEL|OLEJ NAP|LPG|AUTOGAZ|ADBLUE|\bON\b/i.test(line)
+  );
+
+  if (fuelLine) {
+    if (/BENZ\s?98|PB\s?98|BENZYNA\s?98/i.test(fuelLine)) {
+      result.fuel = "Pb98";
+    } else if (/BENZ\s?95|PB\s?95|BENZYNA\s?95|EURO.?95/i.test(fuelLine)) {
+      result.fuel = "Pb95";
+    } else if (/DIESEL|OLEJ NAP|\bON\b/i.test(fuelLine)) {
+      result.fuel = "ON";
+    } else if (/LPG|AUTOGAZ/i.test(fuelLine)) {
+      result.fuel = "LPG";
+    } else if (/ADBLUE/i.test(fuelLine)) {
+      result.fuel = "AdBlue";
+    }
+
+    // Przykład BP:
+    // BENZ95 A   6,64   L   46,99   312,01
+    //              cena       litry   wartość
+
+    const numbers = fuelLine.match(/\d{1,4}[,.]\d{2,3}/g) || [];
+
+    if (numbers.length >= 2) {
+      result.pricePerLiter = toNumber(numbers[0]);
+      result.liters = toNumber(numbers[1]);
+    }
+
+    if (numbers.length >= 3) {
+      result.totalAmount = toNumber(numbers[2]);
+    }
+  }
+
+  // 3. KWOTA CAŁKOWITA — przede wszystkim wiersz SUMA
+  const sumLine = lines.find(line => /\bSUMA\b/i.test(line));
+
+  if (sumLine) {
+    const match = sumLine.match(/\d{1,4}[,.]\d{2}/g);
+    if (match?.length) {
+      result.totalAmount = toNumber(match[match.length - 1]);
+    }
+  }
+
+  // Awaryjnie: pole KWOTA w potwierdzeniu płatności
+  if (!result.totalAmount) {
+    const amountLine = lines.find(line => /^KWOTA\b/i.test(line));
+
+    if (amountLine) {
+      const match = amountLine.match(/\d{1,4}[,.]\d{2}/g);
+      if (match?.length) {
+        result.totalAmount = toNumber(match[match.length - 1]);
+      }
+    }
+  }
+
+  // 4. PRZEBIEG — szukamy wartości przy etykiecie
+  for (let i = 0; i < lines.length; i++) {
+    if (/PRZEBIEG|STAN LICZNIKA|ODOMETER/i.test(lines[i])) {
+      let match = lines[i].match(/\d[\d ]{3,8}/);
+
+      // Czasami OCR umieszcza wartość w następnej linii
+      if (!match && lines[i + 1]) {
+        match = lines[i + 1].match(/^\s*\d{4,7}\s*$/);
+      }
+
+      if (match) {
+        result.odometer = match[0].replace(/\s/g, "");
+        break;
+      }
+    }
+  }
+
+  // 5. STACJA — pomijamy nazwę operatora BP Europa
+  const stationLine = lines.find(line =>
+    /\bBP\b/i.test(line) &&
+    !/BP EUROPA|BP PLYN|BPME/i.test(line)
+  );
+
+  if (stationLine) {
+    result.station = stationLine.slice(0, 100);
+  }
+
+  // 6. POZOSTAŁE PRODUKTY
+  const productLines = lines.filter(line =>
+    /BP PLYN|PŁYN|SPRYSKIWACZ|ADBLUE/i.test(line)
+  );
+
+  result.otherItems = productLines.slice(0, 8).join("\n");
+
   return result;
 }
+
 
 function fillForm(d){
   $("date").value=d.date||today(); $("fuel").value=d.fuel||"";
