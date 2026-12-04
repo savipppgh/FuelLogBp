@@ -30,6 +30,7 @@
         <summary>Tekst rozpoznany przez OCR (diagnostyka)</summary>
         <p class="hint">Jeśli pola są błędne lub puste, rozwiń tę sekcję, zaznacz tekst i skopiuj go do wiadomości.</p>
         <textarea id="rawOcrText" rows="12" readonly placeholder="Tutaj pojawi się surowy tekst odczytany z paragonu."></textarea>
+        <img id="ocrPreview" alt="Kadr przekazany do OCR" style="display:none;max-width:100%;margin-top:8px">
       </details>
     </section>
     <section class="panel" id="editPanel" hidden>
@@ -70,6 +71,6 @@
   </main>
   <footer>FuelLog PWA · Wersja 1.0 · Dane zapisujesz we wspólnym arkuszu</footer>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-  <script src="./app.js?v=20261204-2"></script>
+  <script src="./app.js?v=20261204-3"></script>
 </body>
 </html>
