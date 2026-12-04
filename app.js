@@ -45,8 +45,10 @@ const fmt2 = n => n.toFixed(2).replace(".", ",");
 const nums = s => (String(s).match(AMT) || []).map(toNum);
 
 function fuelType(s) {
-  if (/(BENZ\w*|PB|EURO.?)\s?-?98/i.test(s)) return "Pb98";
-  if (/(BENZ\w*|PB|EURO.?)\s?-?9[5S]/i.test(s)) return "Pb95";
+  // tolerancja na typowe błędy OCR: BENZ95 -> BENI95, BEN295, BENL95 itd.
+  const benz = "(?:BEN\\S{0,3}?|PB|EURO.?)";
+  if (new RegExp(benz + "\\s?-?98", "i").test(s)) return "Pb98";
+  if (new RegExp(benz + "\\s?-?9[5S]", "i").test(s)) return "Pb95";
   if (/DIESEL|OLEJ\s?NAP|\bON\b/i.test(s)) return "ON";
   if (/LPG|AUTOGAZ/i.test(s)) return "LPG";
   if (/ADBLUE/i.test(s)) return "AdBlue";
@@ -99,20 +101,39 @@ function parseReceipt(text) {
   for (let i = from; i < to; i++) {
     if (fuelType(lines[i]) && nums(lines[i]).length >= 1) { fuelIdx = i; break; }
   }
+  // OCR przekręcił nazwę paliwa? Szukaj wiersza, w którym cena × litry ≈ wartość
+  if (fuelIdx < 0) {
+    for (let i = from; i < to; i++) {
+      if (findTriple(nums(lines[i]))) { fuelIdx = i; break; }
+    }
+  }
+  // lub wiersza z literą L / numerem 1 na początku i co najmniej dwiema liczbami
+  if (fuelIdx < 0) {
+    for (let i = from; i < to; i++) {
+      if (/^\W{0,2}1\s/.test(lines[i]) && nums(lines[i]).length >= 2) { fuelIdx = i; break; }
+    }
+  }
   if (fuelIdx < 0) {
     for (let i = 0; i < lines.length; i++) {
       if (fuelType(lines[i]) && nums(lines[i]).length >= 2) { fuelIdx = i; break; }
     }
   }
   let fuelVal = null;
+  let fuelPair = null;
   if (fuelIdx >= 0) {
     const a = nums(lines[fuelIdx]);
     res.fuel = fuelType(lines[fuelIdx]);
+    // Tankujesz wyłącznie Pb95 na BP – gdy nazwa jest nieczytelna, przyjmij Pb95
+    if (!res.fuel) res.fuel = "Pb95";
     const tri = findTriple(a);
     if (tri) {
       res.pricePerLiter = String(tri.p);
       res.liters = String(tri.q);
       fuelVal = tri.v;
+    } else if (a.length >= 2 && a[0] >= 2 && a[0] <= 15) {
+      // brak pełnej trójki – rozstrzygniemy po poznaniu kwoty całkowitej
+      fuelPair = {p: a[0], n: a[a.length - 1]};
+      res.pricePerLiter = String(a[0]);
     } else if (a.length >= 2) {
       res.pricePerLiter = String(a[0]);
       res.liters = String(a[1]);
@@ -129,6 +150,7 @@ function parseReceipt(text) {
     if (i === fuelIdx) continue;
     const line = lines[i];
     if (/Lp\.?\s?Nazwa|Pompa|^\W*[-=_]+\W*$/i.test(line)) continue;
+    if (fuelType(line)) continue;
     const a = nums(line);
     if (a.length < 2) continue;
     if (!bounded && !/^\W{0,2}\d{1,2}\s/.test(line)) continue;
@@ -139,7 +161,8 @@ function parseReceipt(text) {
       .replace(/\s+/g, " ").trim();
     if ((name.match(/[A-Za-z\u0104-\u017C]/g) || []).length < 3) continue;
     const val = a[a.length - 1];
-    extras.push(`${name} – ${fmt2(val)} zł`);
+    const cleanName = name.replace(/\bP[LI1|]?[YV]N\b/i, "PLYN");
+    extras.push(`${cleanName} – ${fmt2(val)} zł`);
     extrasSum += val;
   }
   res.otherItems = extras.join("\n");
@@ -157,6 +180,20 @@ function parseReceipt(text) {
       const joined = /^\W*Kwota\W*$/i.test(lines[i]) ? lines[i] + " " + (lines[i + 1] || "") : lines[i];
       const a = nums(joined);
       if (a.length) cands.push(a[a.length - 1]);
+    }
+  }
+  if (fuelPair) {
+    const {p, n} = fuelPair;
+    const isValue = cands.some(c => Math.abs(c - (n + extrasSum)) < 0.011);
+    const isLiters = cands.some(c => Math.abs(c - (p * n + extrasSum)) <= 0.06);
+    if (isValue || (!isLiters && n > 150)) {
+      res.liters = String(Math.round(n / p * 100) / 100);
+      fuelVal = n;
+      warn("Litry wyliczone z wartości pozycji i ceny – sprawdź.");
+    } else if (isLiters || (n >= 1 && n <= 150)) {
+      res.liters = String(n);
+      fuelVal = Math.round(p * n * 100) / 100;
+      if (!isLiters) warn("Cena × litry nie potwierdzona sumą – sprawdź cenę i litry.");
     }
   }
   const expected = fuelVal !== null ? fuelVal + extrasSum : null;
@@ -350,6 +387,27 @@ async function preprocessImage(file) {
   }
 }
 
+// ocena wyniku parsera: im mniej, tym lepiej
+function parseScore(p) {
+  let sc = p.warnings.filter(w => !/^Przebieg /.test(w)).length;
+  if (!p.date) sc += 3;
+  if (!p.fuel) sc += 3;
+  if (!p.liters) sc += 3;
+  if (!p.pricePerLiter) sc += 2;
+  if (!p.totalAmount) sc += 3;
+  if (!p.odometer) sc += 2;
+  return sc;
+}
+function mergeResults(results) {
+  const sorted = [...results].sort((a, b) => a.score - b.score);
+  const best = JSON.parse(JSON.stringify(sorted[0].parsed));
+  for (const k of ["date", "fuel", "liters", "pricePerLiter", "totalAmount", "odometer"]) {
+    if (best[k]) continue;
+    for (const r of sorted) { if (r.parsed[k]) { best[k] = r.parsed[k]; break; } }
+  }
+  return best;
+}
+
 // ---------- ZDJĘCIE → OCR ----------
 $("receiptImage").addEventListener("change", async e => {
   const file = e.target.files && e.target.files[0];
@@ -363,25 +421,36 @@ $("receiptImage").addEventListener("change", async e => {
     const prev = $("ocrPreview");
     if (prev) { prev.src = canvas.toDataURL("image/jpeg", 0.6); prev.style.display = "block"; }
 
+    let pass = 0;
     worker = await Tesseract.createWorker("pol+eng", 1, {
       logger: m => {
-        if (m.status === "recognizing text") setStatus("ocrStatus", `Rozpoznawanie tekstu: ${Math.round((m.progress || 0) * 100)}%`);
+        if (m.status === "recognizing text") setStatus("ocrStatus", `Rozpoznawanie tekstu (próba ${pass}/3): ${Math.round((m.progress || 0) * 100)}%`);
       }
     });
-    await worker.setParameters({
-      tessedit_pageseg_mode: "4",
-      preserve_interword_spaces: "1",
-      user_defined_dpi: "300"
-    });
-    const { data } = await worker.recognize(canvas);
-    const rawText = data.text || "";
+    const modes = ["4", "6", "3"];
+    const results = [];
+    for (const mode of modes) {
+      pass++;
+      await worker.setParameters({
+        tessedit_pageseg_mode: mode,
+        preserve_interword_spaces: "1",
+        user_defined_dpi: "300"
+      });
+      const { data } = await worker.recognize(canvas);
+      const text = data.text || "";
+      const parsed = parseReceipt(text);
+      results.push({text, parsed, score: parseScore(parsed)});
+      if (results[results.length - 1].score === 0) break;
+    }
+    const best = mergeResults(results);
     const rawOcrField = $("rawOcrText");
-    if (rawOcrField) rawOcrField.value = rawText;
-
-    const parsed = parseReceipt(rawText);
-    fillForm(parsed);
-    const w = parsed.warnings.length ? " Uwaga: " + parsed.warnings.join(" ") : "";
-    setStatus("ocrStatus", "Odczyt zakończony. Sprawdź każde pole." + w, parsed.warnings.length > 0);
+    if (rawOcrField) {
+      rawOcrField.rows = 30;
+      rawOcrField.value = results.map((r, i) => `===== PRÓBA ${i + 1} (tryb ${modes[i]}, ocena ${r.score}) =====\n${r.text}`).join("\n\n");
+    }
+    fillForm(best);
+    const w = best.warnings.length ? " Uwaga: " + best.warnings.join(" ") : "";
+    setStatus("ocrStatus", "Odczyt zakończony. Sprawdź każde pole." + w, best.warnings.length > 0);
   } catch (err) {
     const rawOcrField = $("rawOcrText");
     if (rawOcrField) rawOcrField.value = "";
