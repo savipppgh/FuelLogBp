@@ -62,11 +62,20 @@ function parseReceipt(text) {
   const warn = m => res.warnings.push(m);
   const full = lines.join("\n");
 
-  // Data
-  const iso = full.match(/\b(20\d{2})[-/.](0[1-9]|1[0-2])[-/.](0[1-9]|[12]\d|3[01])\b/);
-  const pl = full.match(/\b(0[1-9]|[12]\d|3[01])[./-](0[1-9]|1[0-2])[./-](20\d{2})\b/);
-  if (iso) res.date = `${iso[1]}-${iso[2]}-${iso[3]}`;
-  else if (pl) res.date = `${pl[3]}-${pl[2]}-${pl[1]}`;
+    // Data: dwa źródła – "Data: RRRR-MM-DD" oraz "Data/Czas DD.MM.RRRR"
+  const dates = [];
+  const reIso = /(20\d{2})\s?[-/.]\s?(0[1-9]|1[0-2])\s?[-/.]\s?(0[1-9]|[12]\d|3[01])/g;
+  const rePl = /(0[1-9]|[12]\d|3[01])\s?[./-]\s?(0[1-9]|1[0-2])\s?[./-]\s?(20\d{2})/g;
+  for (const m of full.matchAll(reIso)) dates.push(`${m[1]}-${m[2]}-${m[3]}`);
+  for (const m of full.matchAll(rePl)) dates.push(`${m[3]}-${m[2]}-${m[1]}`);
+  if (dates.length) {
+    const freq = new Map();
+    dates.forEach(d => freq.set(d, (freq.get(d) || 0) + 1));
+    res.date = [...freq.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    if (freq.size > 1) warn(`Daty na paragonie się różnią (${[...freq.keys()].join(", ")}) – sprawdź datę.`);
+  } else {
+    warn("Nie odczytano daty.");
+  }
 
   // Zakres pozycji: od nagłówka tabeli do SUMA
   const sumIdx = lines.findIndex(l => /\bSUMA\b/i.test(l));
@@ -103,8 +112,8 @@ function parseReceipt(text) {
     warn("Nie znaleziono wiersza z paliwem.");
   }
 
-  // Pozostałe produkty (grupowane)
-  const extras = new Map();
+    // Pozostałe produkty – każda pozycja osobno, jak na paragonie
+  const extras = [];
   let extrasSum = 0;
   for (let i = from; i < to; i++) {
     if (i === fuelIdx) continue;
@@ -120,14 +129,10 @@ function parseReceipt(text) {
       .replace(/\s+/g, " ").trim();
     if ((name.match(/[A-Za-z\u0104-\u017C]/g) || []).length < 3) continue;
     const val = a[a.length - 1];
-    const key = name.toUpperCase();
-    const g = extras.get(key) || {name, n: 0, sum: 0};
-    g.n++; g.sum += val;
-    extras.set(key, g);
+    extras.push(`${name} – ${fmt2(val)} zł`);
     extrasSum += val;
   }
-  res.otherItems = [...extras.values()]
-    .map(g => `${g.name}${g.n > 1 ? ` ×${g.n}` : ""} – ${fmt2(g.sum)} zł`).join("\n");
+  res.otherItems = extras.join("\n");
 
   // Kwota całkowita: SUMA + linia „Kwota ... PLN”, porównane z sumą pozycji
   const cands = [];
