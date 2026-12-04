@@ -28,89 +28,167 @@ function normalizeText(t) {
   return String(t || "").replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\r/g, "\n");
 }
 
-function parseReceipt(text) {
-  const t = normalizeText(text);
-  const lines = t.split("\n").map(x => x.trim()).filter(Boolean);
-  const result = {date:"", fuel:"", liters:"", pricePerLiter:"", totalAmount:"", odometer:"", otherItems:""};
-  const amountRe = /\d{1,4}[,.]\d{2,3}/g;
-  const asNumber = s => {
-    const n = Number(String(s || "").replace(",", "."));
-    return Number.isFinite(n) ? String(n) : "";
-  };
+function parseReceipt(text) const AMT = /\d{1,4}[.,]\d{2,3}(?!\d)/g;
+const toNum = s => Number(String(s).replace(",", "."));
+const fmt2 = n => n.toFixed(2).replace(".", ",");
+const nums = s => (String(s).match(AMT) || []).map(toNum);
 
-  // Data: YYYY-MM-DD oraz DD.MM.YYYY / DD-MM-YYYY / DD/MM/YYYY.
-  const dm = t.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b|\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/);
-  if (dm) {
-    result.date = dm[1]
-      ? `${dm[1]}-${String(dm[2]).padStart(2,"0")}-${String(dm[3]).padStart(2,"0")}`
-      : `${dm[6]}-${String(dm[5]).padStart(2,"0")}-${String(dm[4]).padStart(2,"0")}`;
-  }
+function fuelType(s) {
+  if (/(BENZ\w*|PB|EURO.?)\s?-?98/i.test(s)) return "Pb98";
+  if (/(BENZ\w*|PB|EURO.?)\s?-?9[5S]/i.test(s)) return "Pb95";
+  if (/DIESEL|OLEJ\s?NAP|\bON\b/i.test(s)) return "ON";
+  if (/LPG|AUTOGAZ/i.test(s)) return "LPG";
+  if (/ADBLUE/i.test(s)) return "AdBlue";
+  return "";
+}
 
-  // Rozpoznaj rodzaj paliwa i wartości z wiersza paliwowego.
-  const fuelLine = lines.find(line =>
-    /BENZ\s?95|BENZ95|PB\s?95|BENZYNA\s?95|EURO.?95|BENZ\s?98|PB\s?98|BENZYNA\s?98|DIESEL|OLEJ NAP|LPG|AUTOGAZ|ADBLUE|\bON\b/i.test(line)
-  );
-  if (fuelLine) {
-    if (/BENZ\s?98|PB\s?98|BENZYNA\s?98/i.test(fuelLine)) result.fuel = "Pb98";
-    else if (/BENZ\s?95|BENZ95|PB\s?95|BENZYNA\s?95|EURO.?95/i.test(fuelLine)) result.fuel = "Pb95";
-    else if (/DIESEL|OLEJ NAP|\bON\b/i.test(fuelLine)) result.fuel = "ON";
-    else if (/LPG|AUTOGAZ/i.test(fuelLine)) result.fuel = "LPG";
-    else if (/ADBLUE/i.test(fuelLine)) result.fuel = "AdBlue";
-
-    // Układ BP: nazwa paliwa, cena/l, L, litry, wartość pozycji.
-    const vals = (fuelLine.match(amountRe) || []).map(asNumber);
-    if (vals.length >= 2) {
-      result.pricePerLiter = vals[0];
-      result.liters = vals[1];
-    }
-  }
-
-  // Kwota całkowita: etykieta SUMA i jej wiersz lub następne dwa wiersze.
-  const si = lines.findIndex(line => /\bSUMA\b/i.test(line));
-  if (si >= 0) {
-    for (let i = si; i <= Math.min(si + 2, lines.length - 1); i++) {
-      const vals = lines[i].match(amountRe) || [];
-      if (vals.length) {
-        result.totalAmount = asNumber(vals[vals.length - 1]);
-        break;
+// cena, ilość, wartość – w kolejności z paragonu, z kontrolą cena × ilość ≈ wartość
+function findTriple(a) {
+  let best = null;
+  for (let i = 0; i < a.length; i++)
+    for (let j = i + 1; j < a.length; j++)
+      for (let k = j + 1; k < a.length; k++) {
+        const p = a[i], q = a[j], v = a[k];
+        if (p < 2 || p > 15 || q < 1 || q > 200 || v < q) continue;
+        const err = Math.abs(p * q - v);
+        if (err <= 0.06 && (!best || err < best.err)) best = {p, q, v, err};
       }
+  return best;
+}
+
+function parseReceipt(text) {
+  const lines = normalizeText(text).split("\n").map(x => x.trim()).filter(Boolean);
+  const res = {date:"", fuel:"", liters:"", pricePerLiter:"", totalAmount:"", odometer:"", otherItems:"", warnings:[]};
+  const warn = m => res.warnings.push(m);
+  const full = lines.join("\n");
+
+  // Data
+  const iso = full.match(/\b(20\d{2})[-/.](0[1-9]|1[0-2])[-/.](0[1-9]|[12]\d|3[01])\b/);
+  const pl = full.match(/\b(0[1-9]|[12]\d|3[01])[./-](0[1-9]|1[0-2])[./-](20\d{2})\b/);
+  if (iso) res.date = `${iso[1]}-${iso[2]}-${iso[3]}`;
+  else if (pl) res.date = `${pl[3]}-${pl[2]}-${pl[1]}`;
+
+  // Zakres pozycji: od nagłówka tabeli do SUMA
+  const sumIdx = lines.findIndex(l => /\bSUMA\b/i.test(l));
+  const hdrIdx = lines.findIndex(l => /Lp\.?\s?Nazwa|Cena\s+jm|Ilo[śs]ć?\s+VAT/i.test(l));
+  const from = hdrIdx >= 0 && (sumIdx < 0 || hdrIdx < sumIdx) ? hdrIdx + 1 : 0;
+  const to = sumIdx >= 0 ? sumIdx : lines.length;
+  const bounded = from > 0 && sumIdx >= 0;
+
+  // Paliwo
+  let fuelIdx = -1;
+  for (let i = from; i < to; i++) {
+    if (fuelType(lines[i]) && nums(lines[i]).length >= 1) { fuelIdx = i; break; }
+  }
+  if (fuelIdx < 0) {
+    for (let i = 0; i < lines.length; i++) {
+      if (fuelType(lines[i]) && nums(lines[i]).length >= 2) { fuelIdx = i; break; }
     }
   }
-  if (!result.totalAmount) {
-    const totalLine = lines.find(line => /DO ZAPŁATY|DO ZAPLATY|ŁĄCZNIE|LACZNIE|TOTAL|KWOTA/i.test(line));
-    if (totalLine) {
-      const vals = totalLine.match(amountRe) || [];
-      if (vals.length) result.totalAmount = asNumber(vals[vals.length - 1]);
+  let fuelVal = null;
+  if (fuelIdx >= 0) {
+    const a = nums(lines[fuelIdx]);
+    res.fuel = fuelType(lines[fuelIdx]);
+    const tri = findTriple(a);
+    if (tri) {
+      res.pricePerLiter = String(tri.p);
+      res.liters = String(tri.q);
+      fuelVal = tri.v;
+    } else if (a.length >= 2) {
+      res.pricePerLiter = String(a[0]);
+      res.liters = String(a[1]);
+      warn("Cena × litry nie zgadza się z wartością pozycji – sprawdź cenę i litry.");
     }
+  } else {
+    warn("Nie znaleziono wiersza z paliwem.");
   }
 
-  // Przebieg: szukaj pełnej liczby przy etykiecie, łącznie z separatorem tysięcy.
-  const odoLabel = /PRZEBIEG|STAN LICZNIKA|ODOMETER|LICZNIK/i;
+  // Pozostałe produkty (grupowane)
+  const extras = new Map();
+  let extrasSum = 0;
+  for (let i = from; i < to; i++) {
+    if (i === fuelIdx) continue;
+    const line = lines[i];
+    if (/Lp\.?\s?Nazwa|Pompa|^\W*[-=_]+\W*$/i.test(line)) continue;
+    const a = nums(line);
+    if (a.length < 2) continue;
+    if (!bounded && !/^\W{0,2}\d{1,2}\s/.test(line)) continue;
+    const name = line.replace(AMT, " ")
+      .replace(/^\W*\d{1,2}\s+/, "")
+      .replace(/\b(szt|kg|[lL])\b\.?/g, " ")
+      .replace(/[^A-Za-z\u0104-\u017C0-9 .\/-]/g, " ")
+      .replace(/\s+/g, " ").trim();
+    if ((name.match(/[A-Za-z\u0104-\u017C]/g) || []).length < 3) continue;
+    const val = a[a.length - 1];
+    const key = name.toUpperCase();
+    const g = extras.get(key) || {name, n: 0, sum: 0};
+    g.n++; g.sum += val;
+    extras.set(key, g);
+    extrasSum += val;
+  }
+  res.otherItems = [...extras.values()]
+    .map(g => `${g.name}${g.n > 1 ? ` ×${g.n}` : ""} – ${fmt2(g.sum)} zł`).join("\n");
+
+  // Kwota całkowita: SUMA + linia „Kwota ... PLN”, porównane z sumą pozycji
+  const cands = [];
+  if (sumIdx >= 0) {
+    for (let i = sumIdx; i <= Math.min(sumIdx + 2, lines.length - 1); i++) {
+      const a = nums(lines[i]);
+      if (a.length) { cands.push(a[a.length - 1]); break; }
+    }
+  }
   for (let i = 0; i < lines.length; i++) {
-    if (!odoLabel.test(lines[i])) continue;
-    const vicinity = [lines[i], lines[i + 1] || "", lines[i + 2] || ""].join(" ");
-    const found = vicinity.match(/\b\d{1,3}(?:[ ]\d{3})\b|\b\d{4,7}\b/);
-    if (found) {
-      const cleaned = found[0].replace(/\s/g, "");
-      if (/^\d{4,7}$/.test(cleaned)) result.odometer = cleaned;
+    if (/^\W*Kwota\b|\bPLN\b|DO ZAP[ŁL]ATY/i.test(lines[i])) {
+      const joined = /^\W*Kwota\W*$/i.test(lines[i]) ? lines[i] + " " + (lines[i + 1] || "") : lines[i];
+      const a = nums(joined);
+      if (a.length) cands.push(a[a.length - 1]);
     }
-    break;
+  }
+  const expected = fuelVal !== null ? fuelVal + extrasSum : null;
+  let total = null;
+  if (expected !== null) total = cands.find(c => Math.abs(c - expected) < 0.01) ?? null;
+  if (total === null && cands.length) {
+    const freq = new Map();
+    cands.forEach(c => { const k = c.toFixed(2); freq.set(k, (freq.get(k) || 0) + 1); });
+    total = Number([...freq.entries()].sort((a, b) => b[1] - a[1])[0][0]);
+    if (expected !== null && Math.abs(total - expected) > 0.01) {
+      warn(`Kwota ${fmt2(total)} różni się od sumy odczytanych pozycji (${fmt2(expected)}) – możliwe, że nie odczytano wszystkich produktów lub cyfry są błędne.`);
+    }
+  }
+  if (total === null && expected !== null) {
+    total = expected;
+    warn("Kwota całkowita została wyliczona z pozycji, nie odczytana.");
+  }
+  if (total !== null) res.totalAmount = String(Math.round(total * 100) / 100);
+  else warn("Nie odczytano kwoty całkowitej.");
+
+  // Przebieg
+  for (let i = 0; i < lines.length; i++) {
+    if (!/PRZEBIEG|STAN LICZNIKA|ODOMETER/i.test(lines[i])) continue;
+    const after = lines[i].replace(/.*?(PRZEBIEG|STAN LICZNIKA|ODOMETER)/i, " ");
+    let found = null;
+    for (const h of [after, lines[i + 1] || ""]) {
+      const m = h.match(/\b\d{4,7}\b(?![.,]\d)|\b\d{1,3} \d{3}\b/);
+      if (m) { found = m[0].replace(/\s/g, ""); break; }
+    }
+    if (found) { res.odometer = found; break; }
   }
 
-  // Produkty dodatkowe — wyłącznie linie z nazwą produktu i kwotą.
-  const products = [];
-  for (const line of lines) {
-    if (/BENZ\s?95|BENZ95|PB\s?95|BENZYNA\s?95|EURO.?95|BENZ\s?98|PB\s?98|DIESEL|OLEJ NAP/i.test(line)) continue;
-    if (/SUMA|DO ZAPŁATY|DO ZAPLATY|ŁĄCZNIE|LACZNIE|TOTAL/i.test(line)) continue;
-    if (!/BP\s*PLY|PŁYN|PLYN|SPRYSKIWACZ|ADBLUE/i.test(line)) continue;
-    const vals = line.match(amountRe) || [];
-    if (!vals.length) continue;
-    const price = asNumber(vals[vals.length - 1]);
-    const name = line.replace(amountRe, "").replace(/\b(?:szt\.?|szt)\b/ig, "").replace(/\s+/g, " ").trim();
-    products.push(name ? `${name} – ${price} zł` : `${price} zł`);
+  // Kontrola przebiegu względem zapisanych tankowań
+  if (res.odometer && res.date && Array.isArray(records) && records.length) {
+    const odo = Number(res.odometer);
+    const withOdo = records
+      .filter(r => Number(r.odometer) > 0 && r.date)
+      .map(r => ({d: String(r.date).slice(0, 10), o: Number(r.odometer)}));
+    const prev = withOdo.filter(r => r.d < res.date).sort((a, b) => (a.d < b.d ? 1 : -1))[0];
+    const next = withOdo.filter(r => r.d > res.date).sort((a, b) => (a.d < b.d ? -1 : 1))[0];
+    if (prev && odo < prev.o) warn(`Przebieg ${odo} jest niższy niż w tankowaniu z ${prev.d} (${prev.o}).`);
+    if (next && odo > next.o) warn(`Przebieg ${odo} jest wyższy niż w tankowaniu z ${next.d} (${next.o}).`);
+    if (prev && odo - prev.o > 3000) warn(`Przebieg wzrósł o ponad 3000 km od ${prev.d} – sprawdź cyfry.`);
   }
-  result.otherItems = [...new Set(products)].slice(0, 8).join("\n");
-  return result;
+  if (!res.odometer) warn("Nie odczytano przebiegu.");
+
+  return res;
 }
 
 function fillForm(d) {
