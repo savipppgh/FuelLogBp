@@ -1,3 +1,13 @@
+// FuelLog app.js – wersja kompletna (jeden plik, bez łatania)
+window.addEventListener("error", ev => {
+  const el = document.getElementById("ocrStatus") || document.getElementById("connectionStatus");
+  if (el) { el.textContent = "Błąd skryptu: " + ev.message + " (linia " + ev.lineno + ")"; el.style.color = "#b42318"; }
+});
+window.addEventListener("unhandledrejection", ev => {
+  const el = document.getElementById("ocrStatus");
+  if (el) { el.textContent = "Błąd: " + (ev.reason && ev.reason.message || ev.reason); el.style.color = "#b42318"; }
+});
+
 const $ = id => document.getElementById(id);
 const SETTINGS_KEY = "fuellog_settings_v1";
 let records = [];
@@ -28,7 +38,8 @@ function normalizeText(t) {
   return String(t || "").replace(/\u00a0/g, " ").replace(/[ \t]+/g, " ").replace(/\r/g, "\n");
 }
 
-function parseReceipt(text) const AMT = /\d{1,4}[.,]\d{2,3}(?!\d)/g;
+// ---------- PARSER ----------
+const AMT = /\d{1,4}[.,]\d{2,3}(?!\d)/g;
 const toNum = s => Number(String(s).replace(",", "."));
 const fmt2 = n => n.toFixed(2).replace(".", ",");
 const nums = s => (String(s).match(AMT) || []).map(toNum);
@@ -42,7 +53,6 @@ function fuelType(s) {
   return "";
 }
 
-// cena, ilość, wartość – w kolejności z paragonu, z kontrolą cena × ilość ≈ wartość
 function findTriple(a) {
   let best = null;
   for (let i = 0; i < a.length; i++)
@@ -62,7 +72,7 @@ function parseReceipt(text) {
   const warn = m => res.warnings.push(m);
   const full = lines.join("\n");
 
-    // Data: dwa źródła – "Data: RRRR-MM-DD" oraz "Data/Czas DD.MM.RRRR"
+  // Data: dwa źródła
   const dates = [];
   const reIso = /(20\d{2})\s?[-/.]\s?(0[1-9]|1[0-2])\s?[-/.]\s?(0[1-9]|[12]\d|3[01])/g;
   const rePl = /(0[1-9]|[12]\d|3[01])\s?[./-]\s?(0[1-9]|1[0-2])\s?[./-]\s?(20\d{2})/g;
@@ -77,7 +87,7 @@ function parseReceipt(text) {
     warn("Nie odczytano daty.");
   }
 
-  // Zakres pozycji: od nagłówka tabeli do SUMA
+  // Zakres pozycji
   const sumIdx = lines.findIndex(l => /\bSUMA\b/i.test(l));
   const hdrIdx = lines.findIndex(l => /Lp\.?\s?Nazwa|Cena\s+jm|Ilo[śs]ć?\s+VAT/i.test(l));
   const from = hdrIdx >= 0 && (sumIdx < 0 || hdrIdx < sumIdx) ? hdrIdx + 1 : 0;
@@ -112,7 +122,7 @@ function parseReceipt(text) {
     warn("Nie znaleziono wiersza z paliwem.");
   }
 
-    // Pozostałe produkty – każda pozycja osobno, jak na paragonie
+  // Pozostałe produkty – każda pozycja osobno
   const extras = [];
   let extrasSum = 0;
   for (let i = from; i < to; i++) {
@@ -134,7 +144,7 @@ function parseReceipt(text) {
   }
   res.otherItems = extras.join("\n");
 
-  // Kwota całkowita: SUMA + linia „Kwota ... PLN”, porównane z sumą pozycji
+  // Kwota całkowita
   const cands = [];
   if (sumIdx >= 0) {
     for (let i = sumIdx; i <= Math.min(sumIdx + 2, lines.length - 1); i++) {
@@ -151,7 +161,10 @@ function parseReceipt(text) {
   }
   const expected = fuelVal !== null ? fuelVal + extrasSum : null;
   let total = null;
-  if (expected !== null) total = cands.find(c => Math.abs(c - expected) < 0.01) ?? null;
+  if (expected !== null) {
+    const hit = cands.find(c => Math.abs(c - expected) < 0.01);
+    total = hit === undefined ? null : hit;
+  }
   if (total === null && cands.length) {
     const freq = new Map();
     cands.forEach(c => { const k = c.toFixed(2); freq.set(k, (freq.get(k) || 0) + 1); });
@@ -179,7 +192,7 @@ function parseReceipt(text) {
     if (found) { res.odometer = found; break; }
   }
 
-  // Kontrola przebiegu względem zapisanych tankowań
+  // Kontrola przebiegu względem historii
   if (res.odometer && res.date && Array.isArray(records) && records.length) {
     const odo = Number(res.odometer);
     const withOdo = records
@@ -208,6 +221,7 @@ function fillForm(d) {
   $("editPanel").scrollIntoView({behavior:"smooth", block:"start"});
 }
 
+// ---------- OBRÓBKA OBRAZU ----------
 function otsu(vals) {
   const h = new Array(256).fill(0);
   vals.forEach(v => h[v]++);
@@ -240,14 +254,18 @@ function largestBright(mask, gw, gh) {
       const p = stack.pop();
       const x = p % gw, y = (p / gw) | 0;
       n++;
-      if (x < x0) x0 = x; if (x > x1) x1 = x;
-      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
       const nb = [];
       if (x > 0) nb.push(p - 1);
       if (x < gw - 1) nb.push(p + 1);
       if (y > 0) nb.push(p - gw);
       if (y < gh - 1) nb.push(p + gw);
-      for (const q of nb) if (mask[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+      for (const q of nb) {
+        if (mask[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+      }
     }
     if (!best || n > best.n) best = {n, x0, y0, x1, y1};
   }
@@ -262,7 +280,6 @@ async function preprocessImage(file) {
     await img.decode();
     const W = img.naturalWidth, H = img.naturalHeight;
 
-    // 1) mała kopia → wykrycie jasnej kartki
     const long = Math.max(W, H);
     const mid = document.createElement("canvas");
     mid.width = Math.max(1, Math.round(W * 1000 / long));
@@ -295,7 +312,6 @@ async function preprocessImage(file) {
       sh = Math.min(H - sy, Math.ceil((y1 + 1 - y0) / gh * H));
     }
 
-    // 2) przycięcie w pełnej rozdzielczości (max ~3200 px dłuższego boku)
     const scale = Math.min(1, 3200 / Math.max(sw, sh));
     const out = document.createElement("canvas");
     out.width = Math.round(sw * scale);
@@ -303,7 +319,6 @@ async function preprocessImage(file) {
     const ctx = out.getContext("2d", {willReadFrequently: true});
     ctx.drawImage(img, sx, sy, sw, sh, 0, 0, out.width, out.height);
 
-    // 3) skala szarości + rozciągnięcie kontrastu
     const id = ctx.getImageData(0, 0, out.width, out.height);
     const d = id.data;
     const hist = new Uint32Array(256);
@@ -331,8 +346,9 @@ async function preprocessImage(file) {
   }
 }
 
+// ---------- ZDJĘCIE → OCR ----------
 $("receiptImage").addEventListener("change", async e => {
-  const file = e.target.files?.[0];
+  const file = e.target.files && e.target.files[0];
   if (!file) return;
   $("editPanel").hidden = false;
   setStatus("ocrStatus", "Przygotowuję zdjęcie…");
@@ -368,11 +384,12 @@ $("receiptImage").addEventListener("change", async e => {
     setStatus("ocrStatus", err.message || "Nie udało się odczytać zdjęcia.", true);
     fillForm({date: today()});
   } finally {
-    if (worker) { try { await worker.terminate(); } catch {} }
+    if (worker) { try { await worker.terminate(); } catch (_) {} }
     e.target.value = "";
   }
 });
 
+// ---------- FORMULARZ / USTAWIENIA ----------
 $("clearForm").addEventListener("click", () => {
   $("receiptForm").reset();
   $("date").value = today();
@@ -384,8 +401,9 @@ $("saveSettings").addEventListener("click", () => {
     setStatus("connectionStatus", "Adres skryptu powinien zaczynać się od https://script.google.com/macros/s/", true);
     return;
   }
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify({url,email}));
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({url, email}));
   setStatus("connectionStatus", "Ustawienia zapisane na tym telefonie.");
+  loadRecords();
 });
 function loadSettings() {
   const s = settings();
@@ -442,7 +460,7 @@ async function loadRecords() {
 }
 function renderRecords() {
   $("count").textContent = records.length;
-  const sum = records.reduce((a,r) => a + (Number(r.totalAmount) || 0), 0);
+  const sum = records.reduce((a, r) => a + (Number(r.totalAmount) || 0), 0);
   $("total").textContent = money(sum);
   const host = $("records");
   host.innerHTML = "";
@@ -459,7 +477,7 @@ function renderRecords() {
     left.textContent = r.fuel || "Paragon";
     const right = document.createElement("span");
     right.textContent = money(r.totalAmount);
-    head.append(left,right);
+    head.append(left, right);
     const detail = document.createElement("small");
     detail.textContent = [
       r.date || "",
@@ -468,7 +486,7 @@ function renderRecords() {
       r.odometer ? `Przebieg: ${r.odometer} km` : "",
       r.user || ""
     ].filter(Boolean).join(" · ");
-    el.append(head,detail);
+    el.append(head, detail);
     if (r.otherItems) {
       const other = document.createElement("small");
       other.textContent = `Pozostałe produkty: ${r.otherItems}`;
@@ -490,7 +508,6 @@ $("receiptForm").addEventListener("submit", async e => {
     pricePerLiter: num($("pricePerLiter").value),
     totalAmount: num($("totalAmount").value),
     odometer: num($("odometer").value),
-    // Puste pola pozostawiamy dla zgodności ze starszą strukturą danych.
     station: "",
     otherItems: $("otherItems").value.trim(),
     note: "",
