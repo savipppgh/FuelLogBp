@@ -203,6 +203,129 @@ function fillForm(d) {
   $("editPanel").scrollIntoView({behavior:"smooth", block:"start"});
 }
 
+function otsu(vals) {
+  const h = new Array(256).fill(0);
+  vals.forEach(v => h[v]++);
+  const total = vals.length;
+  let sum = 0;
+  for (let i = 0; i < 256; i++) sum += i * h[i];
+  let sB = 0, wB = 0, max = 0, thr = 127;
+  for (let i = 0; i < 256; i++) {
+    wB += h[i];
+    if (!wB) continue;
+    const wF = total - wB;
+    if (!wF) break;
+    sB += i * h[i];
+    const mB = sB / wB, mF = (sum - sB) / wF;
+    const between = wB * wF * (mB - mF) ** 2;
+    if (between > max) { max = between; thr = i; }
+  }
+  return thr;
+}
+
+function largestBright(mask, gw, gh) {
+  const seen = new Uint8Array(mask.length);
+  let best = null;
+  for (let s = 0; s < mask.length; s++) {
+    if (!mask[s] || seen[s]) continue;
+    const stack = [s];
+    seen[s] = 1;
+    let n = 0, x0 = gw, y0 = gh, x1 = 0, y1 = 0;
+    while (stack.length) {
+      const p = stack.pop();
+      const x = p % gw, y = (p / gw) | 0;
+      n++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+      const nb = [];
+      if (x > 0) nb.push(p - 1);
+      if (x < gw - 1) nb.push(p + 1);
+      if (y > 0) nb.push(p - gw);
+      if (y < gh - 1) nb.push(p + gw);
+      for (const q of nb) if (mask[q] && !seen[q]) { seen[q] = 1; stack.push(q); }
+    }
+    if (!best || n > best.n) best = {n, x0, y0, x1, y1};
+  }
+  return best;
+}
+
+async function preprocessImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const W = img.naturalWidth, H = img.naturalHeight;
+
+    // 1) mała kopia → wykrycie jasnej kartki
+    const long = Math.max(W, H);
+    const mid = document.createElement("canvas");
+    mid.width = Math.max(1, Math.round(W * 1000 / long));
+    mid.height = Math.max(1, Math.round(H * 1000 / long));
+    mid.getContext("2d").drawImage(img, 0, 0, mid.width, mid.height);
+    const gw = Math.max(1, Math.round(W * 150 / long));
+    const gh = Math.max(1, Math.round(H * 150 / long));
+    const small = document.createElement("canvas");
+    small.width = gw; small.height = gh;
+    const sctx = small.getContext("2d", {willReadFrequently: true});
+    sctx.imageSmoothingQuality = "high";
+    sctx.drawImage(mid, 0, 0, gw, gh);
+    const px = sctx.getImageData(0, 0, gw, gh).data;
+    const gray = new Uint8Array(gw * gh);
+    for (let i = 0; i < gray.length; i++) {
+      gray[i] = (px[4 * i] * 0.299 + px[4 * i + 1] * 0.587 + px[4 * i + 2] * 0.114) | 0;
+    }
+    const thr = otsu(gray);
+    const mask = gray.map(v => (v > thr ? 1 : 0));
+    const comp = largestBright(mask, gw, gh);
+
+    let sx = 0, sy = 0, sw = W, sh = H;
+    if (comp && comp.n > gw * gh * 0.03) {
+      const pad = 2;
+      const x0 = Math.max(0, comp.x0 - pad), y0 = Math.max(0, comp.y0 - pad);
+      const x1 = Math.min(gw - 1, comp.x1 + pad), y1 = Math.min(gh - 1, comp.y1 + pad);
+      sx = Math.floor(x0 / gw * W);
+      sy = Math.floor(y0 / gh * H);
+      sw = Math.min(W - sx, Math.ceil((x1 + 1 - x0) / gw * W));
+      sh = Math.min(H - sy, Math.ceil((y1 + 1 - y0) / gh * H));
+    }
+
+    // 2) przycięcie w pełnej rozdzielczości (max ~3200 px dłuższego boku)
+    const scale = Math.min(1, 3200 / Math.max(sw, sh));
+    const out = document.createElement("canvas");
+    out.width = Math.round(sw * scale);
+    out.height = Math.round(sh * scale);
+    const ctx = out.getContext("2d", {willReadFrequently: true});
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, out.width, out.height);
+
+    // 3) skala szarości + rozciągnięcie kontrastu
+    const id = ctx.getImageData(0, 0, out.width, out.height);
+    const d = id.data;
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < d.length; i += 4) {
+      const g = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) | 0;
+      d[i] = g; hist[g]++;
+    }
+    const total = out.width * out.height;
+    let acc = 0, lo = 0, hi = 255;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= total * 0.01) { lo = v; break; } }
+    acc = 0;
+    for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= total * 0.25) { hi = v; break; } }
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      lut[v] = hi - lo > 30 ? Math.max(0, Math.min(255, Math.round((v - lo) * 255 / (hi - lo)))) : v;
+    }
+    for (let i = 0; i < d.length; i += 4) {
+      const g = lut[d[i]];
+      d[i] = d[i + 1] = d[i + 2] = g;
+    }
+    ctx.putImageData(id, 0, 0);
+    return out;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 $("receiptImage").addEventListener("change", async e => {
   const file = e.target.files?.[0];
   if (!file) return;
