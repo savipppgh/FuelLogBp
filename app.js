@@ -202,7 +202,11 @@ function parseReceipt(text) {
     const next = withOdo.filter(r => r.d > res.date).sort((a, b) => (a.d < b.d ? -1 : 1))[0];
     if (prev && odo < prev.o) warn(`Przebieg ${odo} jest niższy niż w tankowaniu z ${prev.d} (${prev.o}).`);
     if (next && odo > next.o) warn(`Przebieg ${odo} jest wyższy niż w tankowaniu z ${next.d} (${next.o}).`);
-    if (prev && odo - prev.o > 3000) warn(`Przebieg wzrósł o ponad 3000 km od ${prev.d} – sprawdź cyfry.`);
+    if (prev) {
+      const days = Math.max(1, (new Date(res.date) - new Date(prev.d)) / 86400000);
+      const diff = odo - prev.o;
+      if (diff > 1500 + days * 300) warn(`Przebieg wzrósł o ${diff} km od ${prev.d} (${Math.round(days)} dni) – sprawdź cyfry.`);
+    }
   }
   if (!res.odometer) warn("Nie odczytano przebiegu.");
 
