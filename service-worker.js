@@ -1,5 +1,5 @@
 
-const CACHE = "fuellog-v4";
+const CACHE = "fuellog-v3";
 
 const CORE = [
   "./",
