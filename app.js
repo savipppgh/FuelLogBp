@@ -223,10 +223,34 @@ function parseReceipt(text) {
     const after = lines[i].replace(/.*?(PRZEBIEG|STAN LICZNIKA|ODOMETER)/i, " ");
     let found = null;
     for (const h of [after, lines[i + 1] || ""]) {
-      const m = h.match(/\b\d{4,7}\b(?![.,]\d)|\b\d{1,3} \d{3}\b/);
+      const m = h.match(/\b\d{3,6}\b(?![.,]\d)|\b\d{1,3} \d{3}\b/);
       if (m) { found = m[0].replace(/\s/g, ""); break; }
     }
     if (found) { res.odometer = found; break; }
+  }
+
+  // Przebieg – plan B: OCR zgubił etykietę „Przebieg”, została sama liczba pod blokiem CVM/PIN
+  if (!res.odometer) {
+    let anchor = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (/\bCVM\b|\bPIN\b|STAN\/SERIA/i.test(lines[i])) anchor = i;
+    }
+    if (anchor >= 0) {
+      // zbierz samotne liczby 3–6-cyfrowe; wybierz najdłuższą (np. 64220, nie 277 z „PIN 277”)
+      const found = [];
+      for (let i = anchor; i <= Math.min(anchor + 3, lines.length - 1); i++) {
+        const re = /\d{3,6}/g;
+        let m;
+        while ((m = re.exec(lines[i])) !== null) {
+          const before = lines[i][m.index - 1] || "";
+          const after = lines[i][m.index + m[0].length] || "";
+          if (/[\d\/.,]/.test(before) || /[\d\/.,]/.test(after)) continue;
+          found.push(m[0]);
+        }
+      }
+      if (found.length) res.odometer = found.reduce((a, b) => (b.length > a.length ? b : a));
+      if (res.odometer) warn("Przebieg odczytany bez etykiety – sprawdź.");
+    }
   }
 
   // Kontrola przebiegu względem historii
