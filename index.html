@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="pl">
 <head>
@@ -12,65 +13,143 @@
 </head>
 <body>
   <header class="topbar">
-    <div><h1>FuelLog</h1><p>Rodzinna ewidencja tankowań</p></div>
+    <div>
+      <h1>FuelLog</h1>
+      <p>Rodzinna ewidencja tankowań</p>
+    </div>
     <span class="fuel-mark">⛽</span>
   </header>
 
   <main>
     <section class="summary-grid">
-      <article class="summary-card"><span>Tankowania</span><strong id="count">—</strong></article>
-      <article class="summary-card"><span>Wydatki łącznie</span><strong id="total">—</strong></article>
+      <article class="summary-card">
+        <span>Tankowania</span>
+        <strong id="count">—</strong>
+      </article>
+      <article class="summary-card">
+        <span>Wydatki łącznie</span>
+        <strong id="total">—</strong>
+      </article>
     </section>
 
     <section class="panel">
       <h2>Dodaj paragon</h2>
-      <label class="upload-button" for="receiptImage">📷 Zrób zdjęcie lub wybierz paragon</label>
+
+      <label class="upload-button" for="receiptImage">
+        📷 Zrób zdjęcie lub wybierz paragon
+      </label>
+
       <input id="receiptImage" type="file" accept="image/*" capture="environment">
-      <p class="hint">Zdjęcie jest analizowane na telefonie. Nie wysyłamy go do Google ani zewnętrznego OCR.</p>
+
+      <p class="hint">
+        Zdjęcie jest analizowane na telefonie. Nie wysyłamy go do Google ani zewnętrznego OCR.
+      </p>
+
       <div id="ocrStatus" class="status" aria-live="polite"></div>
     </section>
 
     <section class="panel" id="editPanel" hidden>
-      <div class="section-title"><h2>Dane z paragonu</h2><button class="text-button" id="clearForm" type="button">Wyczyść</button></div>
+      <div class="section-title">
+        <h2>Dane z paragonu</h2>
+        <button class="text-button" id="clearForm" type="button">Wyczyść</button>
+      </div>
+
       <form id="receiptForm">
         <div class="form-grid">
-          <label>Data tankowania<input id="date" type="date" required></label>
-          <label>Rodzaj paliwa
+
+          <label>
+            Data tankowania
+            <input id="date" type="date" required>
+          </label>
+
+          <label>
+            Rodzaj paliwa
             <select id="fuel">
-              <option value="">Wybierz</option><option>ON</option><option>Pb95</option><option>Pb98</option><option>LPG</option><option>AdBlue</option><option>Inne</option>
+              <option value="">Wybierz</option>
+              <option>ON</option>
+              <option>Pb95</option>
+              <option>Pb98</option>
+              <option>LPG</option>
+              <option>AdBlue</option>
+              <option>Inne</option>
             </select>
           </label>
-          <label>Liczba litrów<input id="liters" type="number" step="0.001" min="0" inputmode="decimal"></label>
-          <label>Cena za litr (zł)<input id="pricePerLiter" type="number" step="0.001" min="0" inputmode="decimal"></label>
-          <label>Kwota całkowita (zł)<input id="totalAmount" type="number" step="0.01" min="0" inputmode="decimal" required></label>
-          <label>Przebieg (km)<input id="odometer" type="number" step="1" min="0" inputmode="numeric" placeholder="Wpisz, jeśli brak na paragonie"></label>
-          <label class="full">Stacja / miejscowość<input id="station" type="text" placeholder="Np. ORLEN, Kraków"></label>
-          <label class="full">Inne produkty z paragonu<textarea id="otherItems" rows="3" placeholder="Np. płyn do spryskiwaczy – 19,99 zł"></textarea></label>
-          <label class="full">Notatka / osoba tankująca<input id="note" type="text" placeholder="Opcjonalnie"></label>
+
+          <label>
+            Liczba litrów
+            <input id="liters" type="number" step="0.001" min="0" inputmode="decimal">
+          </label>
+
+          <label>
+            Cena za litr (zł)
+            <input id="pricePerLiter" type="number" step="0.001" min="0" inputmode="decimal">
+          </label>
+
+          <label>
+            Kwota całkowita (zł)
+            <input id="totalAmount" type="number" step="0.01" min="0" inputmode="decimal" required>
+          </label>
+
+          <label>
+            Przebieg (km)
+            <input id="odometer" type="number" step="1" min="0" inputmode="numeric" placeholder="Wpisz, jeśli brak na paragonie">
+          </label>
+
+          <label class="full">
+            Inne produkty z paragonu
+            <textarea id="otherItems" rows="3" placeholder="Np. płyn do spryskiwaczy – 19,99 zł"></textarea>
+          </label>
+
         </div>
-        <button class="primary" type="submit" id="saveButton">Zapisz w Google Sheets</button>
+
+        <button class="primary" type="submit" id="saveButton">
+          Zapisz w Google Sheets
+        </button>
       </form>
     </section>
 
     <section class="panel">
-      <div class="section-title"><h2>Historia</h2><button class="text-button" id="refreshButton" type="button">Odśwież</button></div>
-      <div id="connectionStatus" class="status">Skonfiguruj połączenie z arkuszem w Ustawieniach.</div>
-      <div id="records" class="records"><p class="empty">Brak wczytanych wpisów.</p></div>
+      <div class="section-title">
+        <h2>Historia</h2>
+        <button class="text-button" id="refreshButton" type="button">Odśwież</button>
+      </div>
+
+      <div id="connectionStatus" class="status">
+        Skonfiguruj połączenie z arkuszem w Ustawieniach.
+      </div>
+
+      <div id="records" class="records">
+        <p class="empty">Brak wczytanych wpisów.</p>
+      </div>
     </section>
 
     <section class="panel">
       <h2>Ustawienia</h2>
-      <label>Adres aplikacji Google Apps Script
+
+      <label>
+        Adres aplikacji Google Apps Script
         <input id="scriptUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="url">
       </label>
-      <label>Adres e-mail użytkownika (identyfikator)
+
+      <label>
+        Adres e-mail użytkownika (identyfikator)
         <input id="userLabel" type="email" placeholder="np. osoba@gmail.com" autocomplete="email">
       </label>
-      <button class="secondary" id="saveSettings" type="button">Zapisz ustawienia</button>
-      <p class="hint">Ustawienia są zapisywane lokalnie na tym telefonie. Każdy członek rodziny wpisuje swój adres e-mail na swoim urządzeniu.</p>
+
+      <button class="secondary" id="saveSettings" type="button">
+        Zapisz ustawienia
+      </button>
+
+      <p class="hint">
+        Ustawienia są zapisywane lokalnie na tym telefonie.
+        Każdy członek rodziny wpisuje swój adres e-mail na swoim urządzeniu.
+      </p>
     </section>
   </main>
-  <footer>FuelLog PWA · Wersja 1.0 · Dane zapisujesz we wspólnym arkuszu</footer>
+
+  <footer>
+    FuelLog PWA · Wersja 1.0 · Dane zapisujesz we wspólnym arkuszu
+  </footer>
 
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
   <script src="./app.js"></script>
