@@ -330,26 +330,42 @@ $("receiptImage").addEventListener("change", async e => {
   const file = e.target.files?.[0];
   if (!file) return;
   $("editPanel").hidden = false;
-  setStatus("ocrStatus", "Odczytuję paragon na tym urządzeniu…");
+  setStatus("ocrStatus", "Przygotowuję zdjęcie…");
+  let worker;
   try {
     if (!window.Tesseract) throw new Error("Nie udało się załadować biblioteki OCR. Sprawdź połączenie z internetem.");
-    const result = await Tesseract.recognize(file, "pol+eng", {
+    const canvas = await preprocessImage(file);
+    const prev = $("ocrPreview");
+    if (prev) { prev.src = canvas.toDataURL("image/jpeg", 0.6); prev.style.display = "block"; }
+
+    worker = await Tesseract.createWorker("pol+eng", 1, {
       logger: m => {
         if (m.status === "recognizing text") setStatus("ocrStatus", `Rozpoznawanie tekstu: ${Math.round((m.progress || 0) * 100)}%`);
       }
     });
-    const rawText = result.data.text || "";
+    await worker.setParameters({
+      tessedit_pageseg_mode: "4",
+      preserve_interword_spaces: "1",
+      user_defined_dpi: "300"
+    });
+    const { data } = await worker.recognize(canvas);
+    const rawText = data.text || "";
     const rawOcrField = $("rawOcrText");
     if (rawOcrField) rawOcrField.value = rawText;
-    fillForm(parseReceipt(rawText));
-    setStatus("ocrStatus", "Odczyt zakończony. Sprawdź każde pole — OCR może się pomylić.");
+
+    const parsed = parseReceipt(rawText);
+    fillForm(parsed);
+    const w = parsed.warnings.length ? " Uwaga: " + parsed.warnings.join(" ") : "";
+    setStatus("ocrStatus", "Odczyt zakończony. Sprawdź każde pole." + w, parsed.warnings.length > 0);
   } catch (err) {
     const rawOcrField = $("rawOcrText");
     if (rawOcrField) rawOcrField.value = "";
     setStatus("ocrStatus", err.message || "Nie udało się odczytać zdjęcia.", true);
-    fillForm({date:today()});
+    fillForm({date: today()});
+  } finally {
+    if (worker) { try { await worker.terminate(); } catch {} }
+    e.target.value = "";
   }
-  e.target.value = "";
 });
 
 $("clearForm").addEventListener("click", () => {
